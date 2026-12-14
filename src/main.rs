@@ -3,6 +3,7 @@
 mod applet;
 mod audit;
 mod camera;
+mod mic_mute;
 mod rec_icon;
 
 use cosmic::{

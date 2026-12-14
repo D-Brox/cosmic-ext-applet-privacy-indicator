@@ -1018,6 +1018,7 @@ dependencies = [
  "nix",
  "pipewire",
  "serde",
+ "serde_json",
  "tokio",
 ]
 

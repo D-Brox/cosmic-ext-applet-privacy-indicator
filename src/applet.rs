@@ -45,6 +45,7 @@ use crate::{
     camera::{
         add_watch, get_inotify, is_camera_daemon, open_cameras, procs_using_camera, remove_watch,
     },
+    mic_mute::MicMute,
 };
 
 static REC_ICON: LazyLock<crate::rec_icon::Id> = LazyLock::new(crate::rec_icon::Id::unique);
@@ -82,6 +83,7 @@ pub struct PrivacyIndicator {
     core: Core,
     timeline: Timeline,
     shared: Shared,
+    mic_muted: bool,
     microphones: HashMap<PwId, Share>,
     screenshares: HashMap<PwId, Share>,
     cameras: HashMap<CamId, Share>,
@@ -106,6 +108,7 @@ pub enum Message {
     TogglePopup,
     ClosePopup(PopupId),
     KillProcess(u32), // PwId or pid
+    MicMuted(bool),
     Config(Config),
 }
 
@@ -183,7 +186,17 @@ impl Application for PrivacyIndicator {
         if camera {
             icons.push(indicator("camera-web-symbolic").into());
         }
-        if microphone {
+        if microphone && self.mic_muted {
+            let muted_style = Rc::new(|theme: &Theme| SvgStyle {
+                color: Some(theme.cosmic().destructive_text_color().into()),
+            });
+            icons.push(
+                icon(icon::from_name("microphone-sensitivity-muted-symbolic").into())
+                    .class(Svg::Custom(muted_style))
+                    .size(size.0)
+                    .into(),
+            );
+        } else if microphone {
             icons.push(indicator("audio-input-microphone-symbolic").into());
         }
         if screenshare {
@@ -420,6 +433,7 @@ impl Application for PrivacyIndicator {
                 }
                 self.refresh_camera_procs();
             }
+            Message::MicMuted(muted) => self.mic_muted = muted,
             Message::Config(config) => self.config = config,
         }
 
@@ -510,10 +524,21 @@ impl PrivacyIndicator {
                         receiver_registry.destroy_global(id);
                     });
 
+                    let output_mute = output.clone();
+                    let mic_mute = MicMute::new(move |muted| {
+                        if let Err(e) = block_on(output_mute.clone().send(Message::MicMuted(muted)))
+                        {
+                            eprintln!("Failed to send microphone mute event: {e}");
+                        }
+                    });
+                    let mic_mute_remove = mic_mute.clone();
+                    let mute_registry = registry.clone();
+
                     let output_remove = output.clone();
                     let _listener = registry
                         .add_listener_local()
                         .global(move |global| {
+                            MicMute::global(&mic_mute, &mute_registry, global);
                             if global.type_.to_str() != "PipeWire:Interface:Node" {
                                 return;
                             }
@@ -542,6 +567,7 @@ impl PrivacyIndicator {
                             }
                         })
                         .global_remove(move |id| {
+                            mic_mute_remove.borrow_mut().global_remove(id);
                             if let Err(e) = block_on(
                                 output_remove.clone().send(Message::PipeWireNodeRemove(id)),
                             ) {
